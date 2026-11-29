@@ -5,9 +5,26 @@
  * Active guardrails: Intercepts repetitive tool loops before execution and validates paths/binaries.
  */
 
-import { existsSync, openSync, readFileSync, readSync, closeSync, writeFileSync } from 'node:fs';
+import { existsSync, openSync, readFileSync, readSync, closeSync, writeFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, normalize, resolve, extname } from 'node:path';
+import {
+  getEconomyState,
+  getEconomyConfig,
+  saveEconomyConfig,
+  updateEconomyState,
+  isUnboundedCommand,
+  DEFAULT_ECONOMY_CONFIG,
+} from './economy.js';
+
+export {
+  getEconomyState,
+  getEconomyConfig,
+  saveEconomyConfig,
+  updateEconomyState,
+  isUnboundedCommand,
+  DEFAULT_ECONOMY_CONFIG,
+};
 
 export const RECENT_CALLS_FILE = resolve(tmpdir(), 'antigravity-observability-tool-calls.json');
 const LOOP_THRESHOLD = 5;
@@ -131,7 +148,7 @@ function recordAndCheckLoop(toolName, signature, sessionId = 'default') {
     }
   }
 
-  return streak >= LOOP_THRESHOLD ? streak : 0;
+  return streak;
 }
 
 function readStdin() {
@@ -164,17 +181,94 @@ async function main() {
 
   const toolCall = payload.toolCall || {};
   const toolName = toolCall.name || '';
+  const simpleToolName = toolName.replace(/^default_api:/, '');
   const args = toolCall.args || {};
   const sessionId = payload.sessionId || payload.conversationId || 'default';
 
+  // 1. Guard against binary file reads
+  if (simpleToolName === 'read_file') {
+    const rawPath = args.Path || args.path || args.file_path || args.filePath || '';
+    const cleanPath = cleanFilePath(rawPath);
+    if (cleanPath && isBinaryFile(cleanPath)) {
+      process.stdout.write(
+        JSON.stringify({
+          decision: 'deny',
+          reason: `[agent-observability guard] Denied attempt to read binary file: '${cleanPath}'. Reading binary files consumes excessive tokens and corrupts context. Please inspect metadata or use specialized tools.`,
+        }) + '\n'
+      );
+      process.exit(0);
+    }
+  }
+
+  // 2. Evaluate Token Economy Mode safeguards
+  const economyState = getEconomyState();
+
+  if (economyState.active) {
+    // 2a. Line-range limit on file reads
+    if (simpleToolName === 'read_file') {
+      const rawPath = args.Path || args.path || args.file_path || args.filePath || '';
+      const cleanPath = cleanFilePath(rawPath);
+      const maxLines = economyState.config?.maxLines || 250;
+      const startLine = parseInt(args.StartLine || args.start_line || 1, 10);
+
+      const hasEndLine = args.EndLine !== undefined || args.end_line !== undefined;
+      const endLine = hasEndLine ? parseInt(args.EndLine ?? args.end_line, 10) : null;
+
+      if (endLine !== null && !isNaN(endLine)) {
+        const lineCount = endLine - startLine;
+        if (lineCount > maxLines) {
+          process.stdout.write(
+            JSON.stringify({
+              decision: 'deny',
+              reason: `[agent-observability economy-mode] Token Economy Mode is ACTIVE (Lowest quota at ${economyState.lowestPercent}%). Requested range (${lineCount} lines) exceeds the economy limit of ${maxLines} lines. Please specify a smaller range or use targeted search to conserve quota.`,
+            }) + '\n'
+          );
+          process.exit(0);
+        }
+      } else if (cleanPath && existsSync(cleanPath)) {
+        try {
+          const stat = statSync(cleanPath);
+          if (stat.size > 16384) {
+            process.stdout.write(
+              JSON.stringify({
+                decision: 'deny',
+                reason: `[agent-observability economy-mode] Token Economy Mode is ACTIVE (Lowest quota at ${economyState.lowestPercent}%). Unbounded read on large file (${Math.round(stat.size / 1024)} KB) without EndLine limit. Please specify StartLine and EndLine (maximum ${maxLines} lines) or use targeted search.`,
+              }) + '\n'
+            );
+            process.exit(0);
+          }
+        } catch {}
+      }
+    }
+
+    // 2b. Block unbounded terminal dumps
+    if (simpleToolName === 'run_command') {
+      const cmd = String(args.CommandLine || args.command || args.cmd || '');
+      if (economyState.config?.blockUnboundedCommands && isUnboundedCommand(cmd)) {
+        process.stdout.write(
+          JSON.stringify({
+            decision: 'deny',
+            reason: `[agent-observability economy-mode] Token Economy Mode is ACTIVE (Lowest quota at ${economyState.lowestPercent}%). Unbounded terminal output detected in command '${cmd}'. Please pipe through head/select-object or apply output limits to conserve model quota.`,
+          }) + '\n'
+        );
+        process.exit(0);
+      }
+    }
+  }
+
+  // 3. Execution loop detection with fast tripping during economy mode
   const signature = JSON.stringify(args);
   const streak = recordAndCheckLoop(toolName, signature, sessionId);
+  const effectiveLoopThreshold = economyState.active
+    ? (economyState.config?.maxLoopStreak || 3)
+    : LOOP_THRESHOLD;
 
-  if (streak >= LOOP_THRESHOLD) {
+  if (streak >= effectiveLoopThreshold) {
+    const loopPrefix = economyState.active ? 'economy-mode' : 'loop-radar';
     process.stdout.write(
       JSON.stringify({
         decision: 'deny',
-        reason: `[agent-observability loop-radar] Repetitive execution loop detected: '${toolName}' executed ${streak} consecutive times with identical arguments. Please adjust strategy or verify parameters.`,
+        reason: `[agent-observability ${loopPrefix}] Repetitive execution loop detected: '${toolName}' executed ${streak} consecutive times with identical arguments. Please adjust strategy or verify parameters.`,
       }) + '\n'
     );
     process.exit(0);

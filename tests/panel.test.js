@@ -114,6 +114,32 @@ globalThis.window = {
           }),
         };
       }
+      if (path.includes('/api/economy')) {
+        if (options?.method === 'POST') {
+          return {
+            ok: true,
+            json: async () => ({
+              active: true,
+              mode: 'always',
+              lowestPercent: 15,
+              lowestModel: 'Gemini Models',
+              thresholdPercent: 20,
+              config: { mode: 'always', thresholdPercent: 20, maxLines: 250 },
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            active: false,
+            mode: 'auto',
+            lowestPercent: 85,
+            lowestModel: 'Gemini Models',
+            thresholdPercent: 20,
+            config: { mode: 'auto', thresholdPercent: 20, maxLines: 250 },
+          }),
+        };
+      }
       return {
         ok: true,
         json: async () => ({
@@ -412,5 +438,38 @@ console.log('  Testing syncDropdownTitle...');
 api.syncDropdownTitle([{ id: 'sess-001', title: 'Task Observability', projectFolder: 'antigravity-observability' }], 'Task Observability', 'antigravity-observability');
 assert.ok(getOrCreate('session-select').title.includes('antigravity-observability'));
 
-console.log('\n[SUCCESS] All 34 panel functions executed and verified successfully!');
+// 35. renderEconomyMode
+console.log('  Testing renderEconomyMode...');
+api.renderEconomyMode({
+  active: true,
+  mode: 'auto',
+  lowestPercent: 14,
+  lowestModel: 'Flash',
+  thresholdPercent: 20,
+});
+assert.ok(getOrCreate('quota-economy-badge').textContent.includes('ACTIVE (14%)'));
+assert.equal(getOrCreate('quota-economy-badge').className, 'economy-badge active');
+
+api.renderEconomyMode({
+  active: false,
+  mode: 'auto',
+  lowestPercent: 88,
+  lowestModel: 'Pro',
+  thresholdPercent: 20,
+});
+assert.ok(getOrCreate('quota-economy-badge').textContent.includes('Standby (20%)'));
+assert.equal(getOrCreate('quota-economy-badge').className, 'economy-badge standby');
+
+// 36. fetchEconomyData
+console.log('  Testing fetchEconomyData...');
+const econData = await api.fetchEconomyData(true);
+assert.equal(econData.mode, 'auto');
+
+// 37. postEconomyConfig
+console.log('  Testing postEconomyConfig...');
+const postEconRes = await api.postEconomyConfig({ mode: 'always' });
+assert.equal(postEconRes.active, true);
+assert.equal(postEconRes.mode, 'always');
+
+console.log('\n[SUCCESS] All 37 panel functions executed and verified successfully!');
 process.exit(0);

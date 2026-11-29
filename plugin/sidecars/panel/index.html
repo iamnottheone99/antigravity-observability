@@ -300,6 +300,7 @@
             </svg>
             <span>Model Quotas &amp; Rate Limits</span>
             <span id="quota-plan-pill" class="quota-pill">Pro</span>
+            <span id="quota-economy-badge" class="economy-badge standby" title="Automatic safeguards when quota is low">Economy: Standby</span>
           </div>
           <div class="quota-credits-group">
             <span id="quota-prompt-credits" class="quota-credit-badge tabular mono" title="Monthly Prompt Credits">-- Credits</span>
@@ -471,6 +472,62 @@
         </div>
         <div id="quota-details-container" class="quota-details-container">
           <div class="quota-empty-state">Loading quota data...</div>
+        </div>
+      </section>
+
+      <!-- Section 1B: Token Economy Safeguards Configuration -->
+      <section class="system-section" aria-label="Token Economy Safeguards">
+        <div class="section-title-wrap">
+          <div class="section-title-left">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            </svg>
+            <h2 class="section-heading">Token Economy Safeguards</h2>
+          </div>
+          <span id="economy-status-badge" class="economy-status-badge standby">Standby</span>
+        </div>
+        <div class="economy-settings-card">
+          <div class="economy-settings-row">
+            <div class="economy-control-group">
+              <label for="economy-mode-select" class="economy-label">Operation Mode</label>
+              <select id="economy-mode-select" class="session-dropdown" aria-label="Token Economy Operation Mode">
+                <option value="auto">Auto (Active when quota is low)</option>
+                <option value="always">Always Active (Enforce safeguards)</option>
+                <option value="never">Disabled (No restrictions)</option>
+              </select>
+            </div>
+            <div class="economy-control-group">
+              <label for="economy-threshold-select" class="economy-label">Activation Threshold</label>
+              <select id="economy-threshold-select" class="session-dropdown" aria-label="Activation Threshold">
+                <option value="15">15% Quota Remaining</option>
+                <option value="20" selected>20% Quota Remaining</option>
+                <option value="25">25% Quota Remaining</option>
+                <option value="30">30% Quota Remaining</option>
+              </select>
+            </div>
+            <div class="economy-control-group">
+              <label class="economy-label">Lowest Quota Tracked</label>
+              <div id="economy-lowest-quota-display" class="economy-value-display tabular mono">--%</div>
+            </div>
+          </div>
+          <div class="economy-safeguards-list">
+            <div class="economy-safeguard-item">
+              <span class="safeguard-check">✔</span>
+              <span class="safeguard-text"><strong>Bounded File Reads:</strong> Rejects reads exceeding 250 lines without pagination when active</span>
+            </div>
+            <div class="economy-safeguard-item">
+              <span class="safeguard-check">✔</span>
+              <span class="safeguard-text"><strong>Fast Loop Tripping:</strong> Interrupts repetitive tool loops at 3 consecutive calls instead of 5</span>
+            </div>
+            <div class="economy-safeguard-item">
+              <span class="safeguard-check">✔</span>
+              <span class="safeguard-text"><strong>Binary File Interception:</strong> Blocks accidental reads of binary files (.png, .wasm, .pdf, .dll)</span>
+            </div>
+            <div class="economy-safeguard-item">
+              <span class="safeguard-check">✔</span>
+              <span class="safeguard-text"><strong>Unbounded Shell Dump Interception:</strong> Flags unbounded cat, type, and Get-Content commands</span>
+            </div>
+          </div>
         </div>
       </section>
 

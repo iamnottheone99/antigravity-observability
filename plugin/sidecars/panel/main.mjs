@@ -8,6 +8,7 @@ import { Response, SidecarApp } from 'sidecar_sdk';
 import { getEmbeddingEngineStatus, initNeuralEmbeddingEngine } from './classifier.mjs';
 import { extractProjectFolder, parseTranscript } from './telemetry.mjs';
 import { initFtsIndex, indexSessionSteps, searchTranscripts } from './fts.mjs';
+import { getEconomyState, getEconomyConfig, saveEconomyConfig, updateEconomyState } from '../../hooks/economy.js';
 
 // Non-blocking background bootstrap of local neural embedding engine
 initNeuralEmbeddingEngine().catch(() => {});
@@ -982,6 +983,9 @@ async function fetchUserQuotaSummary(force = false) {
 
     cachedQuota = result;
     quotaCacheExpiry = now + QUOTA_TTL_MS;
+    try {
+      updateEconomyState(result);
+    } catch {}
     return result;
   } catch (err) {
     return {
@@ -1009,6 +1013,22 @@ app.api('/api/cache', (params) => {
 // Cache management action endpoint
 app.api('/api/cache', (data) => {
   return handleCacheAction(data || {});
+}, 'POST');
+
+// Token Economy Mode status and metrics endpoint
+app.api('/api/economy', () => {
+  return getEconomyState();
+}, 'GET');
+
+// Token Economy Mode configuration update endpoint
+app.api('/api/economy', (data) => {
+  if (data && typeof data === 'object') {
+    saveEconomyConfig(data);
+    if (cachedQuota) {
+      updateEconomyState(cachedQuota);
+    }
+  }
+  return getEconomyState();
 }, 'POST');
 
 app.run();

@@ -44,6 +44,15 @@ import {
 } from '../plugin/sidecars/panel/fts.mjs';
 
 import {
+  getEconomyConfig,
+  saveEconomyConfig,
+  getEconomyState,
+  updateEconomyState,
+  isUnboundedCommand,
+  DEFAULT_ECONOMY_CONFIG,
+} from '../plugin/hooks/economy.js';
+
+import {
   cosineSimilarity,
   computeNgramSimilarity,
   getStepSemanticSignature,
@@ -200,6 +209,7 @@ checkJsSyntax('plugin/sidecars/panel/fts.mjs');
 checkJsSyntax('plugin/sidecars/panel/app.js');
 checkJsSyntax('plugin/hooks/session-start.js');
 checkJsSyntax('plugin/hooks/pre-tool-use.js');
+checkJsSyntax('plugin/hooks/economy.js');
 checkJsSyntax('scripts/install.mjs');
 checkJsSyntax('scripts/test.mjs');
 checkJsSyntax('tests/panel.test.js');
@@ -947,9 +957,9 @@ runTest('extractProjectFolder parses file URIs, paths and edge cases', () => {
   assert.equal(extractProjectFolder(null), '');
 });
 
-runTest('panel UI test suite executes all 34 component functions cleanly', () => {
+runTest('panel UI test suite executes all component functions cleanly', () => {
   const out = execFileSync(process.execPath, [join(ROOT, 'tests/panel.test.js')], { encoding: 'utf8' });
-  assert.ok(out.includes('All 34 panel functions executed and verified successfully'), 'Panel tests failed');
+  assert.ok(out.includes('panel functions executed and verified successfully'), 'Panel tests failed');
 });
 
 // -----------------------------------------------------------------------------
@@ -1094,6 +1104,113 @@ runTest('Feature 6: sidecar main.mjs defines /api/search and /api/doctor diagnos
   assert.ok(code.includes("app.api('/api/search'"), 'Missing /api/search route');
   assert.ok(code.includes("app.api('/api/doctor'"), 'Missing /api/doctor route');
   assert.ok(code.includes('runDiagnostics()'), 'Missing runDiagnostics helper');
+});
+
+// Feature 7: Automatic Token Economy Mode and Safeguards
+runTest('Feature 7: Token Economy configuration and state management', () => {
+  saveEconomyConfig({ mode: 'auto', thresholdPercent: 20, maxLines: 250, maxLoopStreak: 3 });
+  const defaults = getEconomyConfig();
+  assert.equal(defaults.mode, 'auto');
+  assert.equal(defaults.thresholdPercent, 20);
+  assert.equal(defaults.maxLines, 250);
+
+  // Update config
+  const updated = saveEconomyConfig({ thresholdPercent: 25 });
+  assert.equal(updated.thresholdPercent, 25);
+
+  // Calculate lowest quota and evaluate state
+  const mockQuotaHigh = {
+    status: 'ok',
+    groups: [{ name: 'Gemini', buckets: [{ remainingPercent: 85, name: 'Weekly' }] }],
+    models: [{ label: 'Pro', remainingPercent: 90 }]
+  };
+  const stateHigh = updateEconomyState(mockQuotaHigh);
+  assert.equal(stateHigh.active, false);
+  assert.equal(stateHigh.lowestPercent, 85);
+
+  const mockQuotaLow = {
+    status: 'ok',
+    groups: [{ name: 'Gemini', buckets: [{ remainingPercent: 12, name: 'Five Hour' }] }],
+    models: [{ label: 'Pro', remainingPercent: 70 }]
+  };
+  const stateLow = updateEconomyState(mockQuotaLow);
+  assert.equal(stateLow.active, true);
+  assert.equal(stateLow.lowestPercent, 12);
+  assert.equal(stateLow.lowestBucketName, 'Five Hour');
+
+  // Reset back to defaults for clean test state
+  saveEconomyConfig({ mode: 'auto', thresholdPercent: 20 });
+});
+
+runTest('Feature 7: isUnboundedCommand detects unbounded terminal output dumps', () => {
+  assert.equal(isUnboundedCommand('cat file.txt'), true);
+  assert.equal(isUnboundedCommand('type logs.txt'), true);
+  assert.equal(isUnboundedCommand('Get-Content huge.log'), true);
+  assert.equal(isUnboundedCommand('gc big.json'), true);
+  assert.equal(isUnboundedCommand('git log'), true);
+
+  // Piped or bounded commands should NOT be flagged
+  assert.equal(isUnboundedCommand('cat file.txt | head -n 30'), false);
+  assert.equal(isUnboundedCommand('Get-Content huge.log -TotalCount 50'), false);
+  assert.equal(isUnboundedCommand('gc big.json -Head 20'), false);
+  assert.equal(isUnboundedCommand('git log -n 5'), false);
+  assert.equal(isUnboundedCommand('git log --oneline -10'), false);
+  assert.equal(isUnboundedCommand('node scripts/test.mjs'), false);
+});
+
+runTest('Feature 7: pre-tool-use.js intercepts binary files and economy limits', () => {
+  // Test binary file rejection
+  const ptuBin = execFileSync(process.execPath, [join(PLUGIN, 'hooks/pre-tool-use.js')], {
+    input: JSON.stringify({
+      sessionId: `test-bin-${Date.now()}`,
+      toolCall: { name: 'read_file', args: { Path: 'image.png' } },
+    }),
+    encoding: 'utf8',
+  });
+  const binDecision = JSON.parse(ptuBin);
+  assert.equal(binDecision.decision, 'deny');
+  assert.ok(binDecision.reason.includes('binary file'));
+
+  // Force economy mode active to test line limits
+  saveEconomyConfig({ mode: 'always', maxLines: 200, maxLoopStreak: 3 });
+
+  const ptuLineExceeded = execFileSync(process.execPath, [join(PLUGIN, 'hooks/pre-tool-use.js')], {
+    input: JSON.stringify({
+      sessionId: `test-lines-${Date.now()}`,
+      toolCall: { name: 'read_file', args: { Path: 'code.js', StartLine: 1, EndLine: 500 } },
+    }),
+    encoding: 'utf8',
+  });
+  const lineDecision = JSON.parse(ptuLineExceeded);
+  assert.equal(lineDecision.decision, 'deny');
+  assert.ok(lineDecision.reason.includes('exceeds the economy limit'));
+
+  // Test unbounded command interception
+  const ptuUnbounded = execFileSync(process.execPath, [join(PLUGIN, 'hooks/pre-tool-use.js')], {
+    input: JSON.stringify({
+      sessionId: `test-cmd-${Date.now()}`,
+      toolCall: { name: 'run_command', args: { CommandLine: 'cat huge.log' } },
+    }),
+    encoding: 'utf8',
+  });
+  const cmdDecision = JSON.parse(ptuUnbounded);
+  assert.equal(cmdDecision.decision, 'deny');
+  assert.ok(cmdDecision.reason.includes('Unbounded terminal output detected'));
+
+  // Test faster loop trip in economy mode (3 consecutive calls)
+  const loopSession = `test-fast-loop-${Date.now()}`;
+  let lastLoopDecision = 'allow';
+  for (let i = 0; i < 3; i++) {
+    const loopOut = execFileSync(process.execPath, [join(PLUGIN, 'hooks/pre-tool-use.js')], {
+      input: JSON.stringify({ sessionId: loopSession, toolCall: { name: 'loop_tool', args: { x: 1 } } }),
+      encoding: 'utf8',
+    });
+    lastLoopDecision = JSON.parse(loopOut).decision;
+  }
+  assert.equal(lastLoopDecision, 'deny');
+
+  // Reset config to auto
+  saveEconomyConfig({ mode: 'auto', thresholdPercent: 20, maxLines: 250, maxLoopStreak: 3 });
 });
 
 // -----------------------------------------------------------------------------

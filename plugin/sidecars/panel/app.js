@@ -1338,6 +1338,21 @@ ${fileLines}
 
     // Power On/Off monitoring toggle
     byId('btn-toggle-monitor').addEventListener('click', toggleMonitoring);
+
+    // Token Economy configuration controls
+    const modeSelect = byId('economy-mode-select');
+    if (modeSelect) {
+      modeSelect.addEventListener('change', (e) => {
+        postEconomyConfig({ mode: e.target.value });
+      });
+    }
+
+    const thresholdSelect = byId('economy-threshold-select');
+    if (thresholdSelect) {
+      thresholdSelect.addEventListener('change', (e) => {
+        postEconomyConfig({ thresholdPercent: parseInt(e.target.value, 10) });
+      });
+    }
   }
 
   /**
@@ -1394,6 +1409,9 @@ ${fileLines}
       lsStatusBadge.textContent = 'Language Server Connected';
       lsStatusBadge.className = 'badge-status-connected';
     }
+
+    // Refresh Token Economy Mode metrics alongside quota
+    fetchEconomyData(true).catch(() => {});
 
     // User Profile and Plan
     const user = quotaData.user || {};
@@ -1761,6 +1779,113 @@ ${fileLines}
   }
 
   /**
+   * Render Token Economy Mode badge and configuration controls.
+   * @param {object} economyData - Economy status payload from /api/economy.
+   */
+  function renderEconomyMode(economyData) {
+    if (!economyData) return;
+
+    const badge = byId('quota-economy-badge');
+    const statusBadge = byId('economy-status-badge');
+    const lowestDisplay = byId('economy-lowest-quota-display');
+    const modeSelect = byId('economy-mode-select');
+    const thresholdSelect = byId('economy-threshold-select');
+
+    const lowestPct = economyData.lowestPercent !== undefined ? economyData.lowestPercent : 100;
+    const lowestLabel = economyData.lowestModel || 'Model';
+
+    if (badge) {
+      if (economyData.active) {
+        badge.textContent = `Economy: ACTIVE (${lowestPct}%)`;
+        badge.className = 'economy-badge active';
+        badge.title = `Token Economy Mode is active. Safeguards are enforcing bounded operations. Lowest quota: ${lowestPct}% (${lowestLabel}).`;
+      } else if (economyData.mode === 'never') {
+        badge.textContent = 'Economy: Disabled';
+        badge.className = 'economy-badge disabled';
+        badge.title = 'Token Economy safeguards are disabled.';
+      } else {
+        const threshold = economyData.thresholdPercent || 20;
+        badge.textContent = `Economy: Standby (${threshold}%)`;
+        badge.className = 'economy-badge standby';
+        badge.title = `Token Economy Mode will activate automatically when model quota falls below ${threshold}%.`;
+      }
+    }
+
+    if (statusBadge) {
+      if (economyData.active) {
+        statusBadge.textContent = 'Active (Safeguards Enforced)';
+        statusBadge.className = 'economy-status-badge active';
+      } else if (economyData.mode === 'never') {
+        statusBadge.textContent = 'Disabled';
+        statusBadge.className = 'economy-status-badge disabled';
+      } else {
+        statusBadge.textContent = 'Standby (Monitoring Quotas)';
+        statusBadge.className = 'economy-status-badge standby';
+      }
+    }
+
+    if (lowestDisplay) {
+      if (economyData.lowestPercent !== undefined && economyData.lowestPercent < 100) {
+        lowestDisplay.textContent = `${lowestPct}% (${lowestLabel})`;
+      } else {
+        lowestDisplay.textContent = '100% (Normal)';
+      }
+    }
+
+    if (modeSelect && economyData.mode && modeSelect.value !== economyData.mode) {
+      modeSelect.value = economyData.mode;
+    }
+
+    if (thresholdSelect && economyData.thresholdPercent && thresholdSelect.value !== String(economyData.thresholdPercent)) {
+      thresholdSelect.value = String(economyData.thresholdPercent);
+    }
+  }
+
+  /**
+   * Request economy mode status and safeguards from sidecar backend.
+   * @param {boolean} [force=false] - Whether to bypass server cache.
+   * @returns {Promise<object>} Economy payload.
+   */
+  async function fetchEconomyData(force = false) {
+    try {
+      const data = await fetchEndpoint('/api/economy', force);
+      renderEconomyMode(data);
+      return data;
+    } catch (err) {
+      console.warn('Failed to fetch economy data:', err);
+      const fallback = { active: false, mode: 'auto', lowestPercent: 100, thresholdPercent: 20 };
+      renderEconomyMode(fallback);
+      return fallback;
+    }
+  }
+
+  /**
+   * Post updated economy configuration overrides to backend.
+   * @param {object} updates - Updates to economy mode configuration.
+   * @returns {Promise<object>} Updated economy state.
+   */
+  async function postEconomyConfig(updates = {}) {
+    try {
+      const res = await (window.sidecar ? window.sidecar.fetch('/api/economy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      }) : fetch('/api/economy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      }));
+      const data = await res.json();
+      renderEconomyMode(data);
+      showToast(`Economy Mode updated: ${data.mode || 'auto'}`);
+      return data;
+    } catch (err) {
+      showToast(`Failed to update economy mode: ${err.message}`);
+      return { status: 'error', error: err.message };
+    }
+  }
+
+  /**
    * Toggle real-time background telemetry polling on or off.
    */
   function toggleMonitoring() {
@@ -1814,6 +1939,7 @@ ${fileLines}
     refreshTelemetry(true);
     fetchQuotaData(false);
     fetchCacheData(false);
+    fetchEconomyData(false);
     monitorInterval = setInterval(refreshTelemetry, 2500);
   }
 
@@ -1853,6 +1979,9 @@ ${fileLines}
     fetchCacheData,
     pruneStaleSessions,
     deleteCacheTask,
+    renderEconomyMode,
+    fetchEconomyData,
+    postEconomyConfig,
   };
 
   if (typeof globalThis !== 'undefined') {
