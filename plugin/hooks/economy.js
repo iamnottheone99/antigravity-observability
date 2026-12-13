@@ -78,13 +78,15 @@ export function getEconomyState() {
     if (existsSync(ECONOMY_STATE_FILE)) {
       const data = JSON.parse(readFileSync(ECONOMY_STATE_FILE, 'utf8'));
       const lowestPercent = typeof data.lowestPercent === 'number' ? data.lowestPercent : 100;
+      const lowestHasResetTime = Boolean(data.lowestHasResetTime);
       const isStale = (Date.now() - (data.updatedAt || 0)) > 300000; // 5 minute TTL
-      const active = !isStale && lowestPercent < (config.thresholdPercent || 20);
+      const active = !isStale && (lowestPercent > 0 || lowestHasResetTime) && lowestPercent < (config.thresholdPercent || 20);
 
       return {
         active,
         mode: 'auto',
         lowestPercent,
+        lowestHasResetTime,
         lowestModel: data.lowestModel || '',
         lowestBucketName: data.lowestBucketName || '',
         updatedAt: data.updatedAt || 0,
@@ -107,40 +109,119 @@ export function getEconomyState() {
 }
 
 /**
+ * Normalize a model or group name for fuzzy matching.
+ * @param {string} name - Raw model label, ID, or group name.
+ * @returns {string} Lowercase normalized string without parenthetical suffixes.
+ */
+function normalizeModelName(name) {
+  return String(name || '')
+    .replace(/\([^)]*\)/g, '')
+    .replace(/[-_]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Check whether a candidate model/group string matches the active session model.
+ * @param {string} candidate - Candidate model label, modelId, or group name.
+ * @param {string} activeModel - Active session model name.
+ * @returns {boolean} True if candidate matches activeModel.
+ */
+function matchesActiveModel(candidate, activeModel) {
+  const normActive = normalizeModelName(activeModel);
+  const normCand = normalizeModelName(candidate);
+  if (!normActive || !normCand || normActive === 'gemini') return false;
+
+  if (normCand.includes(normActive) || normActive.includes(normCand)) {
+    return true;
+  }
+
+  const activeTokens = normActive.split(' ').filter(t => t.length >= 2);
+  const candTokens = new Set(normCand.split(' ').filter(t => t.length >= 2));
+  if (activeTokens.length === 0 || candTokens.size === 0) return false;
+
+  // Require primary family token match (e.g. 'gemini', 'claude', 'gpt') plus at least one more token if multi-token
+  const shared = activeTokens.filter(t => candTokens.has(t));
+  if (activeTokens.length === 1) return shared.length === 1;
+  return shared.length >= 2 || (shared.length === 1 && candTokens.has('models') && activeTokens[0] === shared[0]);
+}
+
+/**
  * Update shared economy quota state cache from Language Server quota response.
  * @param {object} quotaData - Parsed quota payload from /api/quota.
+ * @param {object} [options={}] - Optional context such as activeModel.
  * @returns {object} Updated economy status.
  */
-export function updateEconomyState(quotaData) {
+export function updateEconomyState(quotaData, options = {}) {
   if (!quotaData || quotaData.status === 'unavailable') {
     return getEconomyState();
   }
 
-  let lowestPercent = 100;
-  let lowestBucketName = '';
-  let lowestModel = '';
+  const activeModel = typeof options.activeModel === 'string' ? options.activeModel.trim() : '';
+  const candidates = [];
 
   for (const g of quotaData.groups || []) {
     for (const b of g.buckets || []) {
       const pct = b.remainingPercent ?? Math.round((b.remainingFraction || 0) * 100);
-      if (pct < lowestPercent) {
-        lowestPercent = pct;
-        lowestBucketName = b.name || '';
-        lowestModel = b.groupName || g.name || '';
-      }
+      const hasResetTime = Boolean(b.resetTime);
+      // Skip 0% entries without a resetTime (likely unentitled/locked in plan)
+      if (pct <= 0 && !hasResetTime) continue;
+
+      const modelName = b.groupName || g.name || '';
+      const isMatch = activeModel
+        ? (matchesActiveModel(modelName, activeModel) || matchesActiveModel(g.description || '', activeModel))
+        : false;
+
+      candidates.push({
+        pct,
+        hasResetTime,
+        bucketName: b.name || '',
+        modelName,
+        isMatch,
+      });
     }
   }
 
   for (const m of quotaData.models || []) {
     const pct = m.remainingPercent ?? Math.round((m.remainingFraction || 0) * 100);
-    if (pct < lowestPercent) {
-      lowestPercent = pct;
-      lowestModel = m.label || m.modelId || '';
+    const hasResetTime = Boolean(m.resetTime);
+    if (pct <= 0 && !hasResetTime) continue;
+
+    const modelName = m.label || m.modelId || '';
+    const isMatch = activeModel
+      ? (matchesActiveModel(m.label || '', activeModel) || matchesActiveModel(m.modelId || '', activeModel))
+      : false;
+
+    candidates.push({
+      pct,
+      hasResetTime,
+      bucketName: '',
+      modelName,
+      isMatch,
+    });
+  }
+
+  const matched = activeModel ? candidates.filter(c => c.isMatch) : [];
+  const pool = matched.length > 0 ? matched : candidates;
+
+  let lowestPercent = 100;
+  let lowestBucketName = '';
+  let lowestModel = '';
+  let lowestHasResetTime = false;
+
+  for (const c of pool) {
+    if (c.pct < lowestPercent || (c.pct === lowestPercent && c.hasResetTime && !lowestHasResetTime)) {
+      lowestPercent = c.pct;
+      lowestBucketName = c.bucketName;
+      lowestModel = c.modelName;
+      lowestHasResetTime = c.hasResetTime;
     }
   }
 
   const payload = {
     lowestPercent,
+    lowestHasResetTime,
     lowestBucketName,
     lowestModel,
     updatedAt: Date.now(),

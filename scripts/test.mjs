@@ -1138,6 +1138,59 @@ runTest('Feature 7: Token Economy configuration and state management', () => {
   assert.equal(stateLow.lowestPercent, 12);
   assert.equal(stateLow.lowestBucketName, 'Five Hour');
 
+  // Models/buckets at 0% (e.g. unavailable in plan) must be ignored in auto mode
+  const mockQuotaWithZero = {
+    status: 'ok',
+    groups: [
+      { name: 'Unavailable', buckets: [{ remainingPercent: 0, name: 'Weekly' }] },
+      { name: 'Gemini', buckets: [{ remainingPercent: 80, name: 'Weekly' }] }
+    ],
+    models: [
+      { label: 'Locked Model', remainingPercent: 0 },
+      { label: 'Pro', remainingPercent: 90 }
+    ]
+  };
+  const stateWithZero = updateEconomyState(mockQuotaWithZero);
+  assert.equal(stateWithZero.active, false);
+  assert.equal(stateWithZero.lowestPercent, 80);
+
+  const mockQuotaAllZero = {
+    status: 'ok',
+    groups: [{ name: 'Unavailable', buckets: [{ remainingPercent: 0, name: 'Weekly', resetTime: null }] }],
+    models: [{ label: 'Locked Model', remainingPercent: 0, resetTime: null }]
+  };
+  const stateAllZero = updateEconomyState(mockQuotaAllZero);
+  assert.equal(stateAllZero.active, false);
+  assert.equal(stateAllZero.lowestPercent, 100);
+
+  // Exhausted model at 0% WITH resetTime must trigger economy mode
+  const mockQuotaExhausted = {
+    status: 'ok',
+    groups: [],
+    models: [
+      { label: 'Locked Model', remainingPercent: 0, resetTime: null },
+      { label: 'Gemini 2.5 Flash', remainingPercent: 0, resetTime: new Date(Date.now() + 3600000).toISOString() }
+    ]
+  };
+  const stateExhausted = updateEconomyState(mockQuotaExhausted, { activeModel: 'Gemini 2.5 Flash' });
+  assert.equal(stateExhausted.active, true);
+  assert.equal(stateExhausted.lowestPercent, 0);
+  assert.equal(stateExhausted.lowestModel, 'Gemini 2.5 Flash');
+
+  // Active model matching ignores unrelated low-quota models
+  const mockQuotaMixed = {
+    status: 'ok',
+    groups: [],
+    models: [
+      { label: 'Claude Sonnet 4.5', remainingPercent: 5, resetTime: new Date(Date.now() + 3600000).toISOString() },
+      { label: 'Gemini 2.5 Flash', remainingPercent: 75, resetTime: new Date(Date.now() + 3600000).toISOString() }
+    ]
+  };
+  const stateActiveHealthy = updateEconomyState(mockQuotaMixed, { activeModel: 'Gemini 2.5 Flash (Medium)' });
+  assert.equal(stateActiveHealthy.active, false);
+  assert.equal(stateActiveHealthy.lowestPercent, 75);
+  assert.equal(stateActiveHealthy.lowestModel, 'Gemini 2.5 Flash');
+
   // Reset back to defaults for clean test state
   saveEconomyConfig({ mode: 'auto', thresholdPercent: 20 });
 });

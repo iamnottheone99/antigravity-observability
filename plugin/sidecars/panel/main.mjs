@@ -65,6 +65,7 @@ const transcriptCache = new Map(); // conversationId -> { mtimeMs, size, report,
 let cachedQuota = null;
 let quotaCacheExpiry = 0;
 const QUOTA_TTL_MS = 15000; // 15-second quota cache TTL
+let lastActiveModel = '';
 
 let cachedCacheInfo = null;
 let cacheInfoExpiry = 0;
@@ -451,6 +452,16 @@ app.api('/api/telemetry', (params) => {
       indexSessionSteps(db, conversationId, parsed.recentSteps);
       db.close();
     } catch {}
+  }
+
+  // Sync active model for economy quota matching
+  if (parsed.activeModel && parsed.activeModel !== lastActiveModel) {
+    lastActiveModel = parsed.activeModel;
+    if (cachedQuota) {
+      try {
+        updateEconomyState(cachedQuota, { activeModel: lastActiveModel });
+      } catch {}
+    }
   }
 
   return parsed;
@@ -984,7 +995,7 @@ async function fetchUserQuotaSummary(force = false) {
     cachedQuota = result;
     quotaCacheExpiry = now + QUOTA_TTL_MS;
     try {
-      updateEconomyState(result);
+      updateEconomyState(result, { activeModel: lastActiveModel });
     } catch {}
     return result;
   } catch (err) {
@@ -1025,7 +1036,7 @@ app.api('/api/economy', (data) => {
   if (data && typeof data === 'object') {
     saveEconomyConfig(data);
     if (cachedQuota) {
-      updateEconomyState(cachedQuota);
+      updateEconomyState(cachedQuota, { activeModel: lastActiveModel });
     }
   }
   return getEconomyState();
