@@ -1647,9 +1647,9 @@ body {
 }
 
 .quota-pill {
-  font-size: 9.5px;
-  padding: 1px 6px;
-  border-radius: 10px;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
   background: rgba(59, 130, 246, 0.15);
   color: #60a5fa;
   border: 1px solid rgba(59, 130, 246, 0.3);
@@ -1658,9 +1658,9 @@ body {
 }
 
 .economy-badge {
-  font-size: 9.5px;
-  padding: 1px 7px;
-  border-radius: 10px;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
   font-weight: 600;
   text-transform: none;
   display: inline-flex;
@@ -1835,53 +1835,97 @@ body {
 }
 
 .quota-group-title-compact {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--foreground);
   letter-spacing: 0.2px;
 }
 
 .quota-group-desc-compact {
-  font-size: 9.5px;
+  font-size: 11px;
   color: var(--muted-foreground);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 220px;
+  max-width: 280px;
 }
 
 .quota-cards-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.quota-bucket-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
 }
 
 .quota-bucket-model-badge {
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
   color: #38bdf8;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  letter-spacing: 0.2px;
-  text-transform: uppercase;
+  letter-spacing: 0.15px;
+}
+
+.quota-state-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.quota-state-pill.healthy {
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.quota-state-pill.low {
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.quota-state-pill.exhausted {
+  color: #f87171;
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
+.quota-state-pill.unavailable {
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.3);
 }
 
 .quota-bucket-card {
   background: var(--secondary);
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  border-radius: 6px;
-  padding: 6px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 9px 10px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+}
+
+.quota-bucket-card.exhausted {
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+.quota-bucket-card.unavailable {
+  opacity: 0.78;
 }
 
 .quota-bucket-top {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .quota-bucket-name {
@@ -1898,16 +1942,16 @@ body {
 }
 
 .quota-bucket-bar {
-  height: 4px;
+  height: 5px;
   width: 100%;
   background: rgba(255, 255, 255, 0.08);
-  border-radius: 2px;
+  border-radius: 999px;
   overflow: hidden;
 }
 
 .quota-bucket-fill {
   height: 100%;
-  border-radius: 2px;
+  border-radius: 999px;
   transition: width 0.3s ease;
 }
 
@@ -1923,10 +1967,14 @@ body {
   background: #ef4444;
 }
 
+.quota-bucket-fill.unavailable {
+  background: #64748b;
+}
+
 .quota-bucket-reset {
-  font-size: 9px;
+  font-size: 11px;
   color: var(--muted-foreground);
-  text-align: right;
+  text-align: left;
 }
 
 /* System Tab: Quota & Cache Storage */

@@ -1429,6 +1429,54 @@ ${fileLines}
       flowCreditsEl.title = `Available Flow Credits: ${user.availableFlowCredits ?? 'Unlimited'}`;
     }
 
+    /**
+     * Build a quota bucket card distinguishing Healthy, Low, Exhausted (0% + resetTime), and Unavailable (0% no resetTime).
+     */
+    const renderQuotaBucketCard = (b, groupName) => {
+      const pct = b.remainingPercent ?? Math.round((b.remainingFraction || 0) * 100);
+      const hasResetTime = Boolean(b.resetTime);
+      const resetLabel = hasResetTime ? formatRelativeTime(b.resetTime) : 'No reset timer';
+      const nameClean = (b.name || 'Limit').replace(/ Limit Remaining/i, '').replace(/ Remaining/i, '');
+      const modelLabel = b.groupName || groupName || 'Model';
+
+      let stateCls = 'healthy';
+      let stateLabel = 'Healthy';
+      let fillCls = 'high';
+      if (pct <= 0 && !hasResetTime) {
+        stateCls = 'unavailable';
+        stateLabel = 'Unavailable';
+        fillCls = 'unavailable';
+      } else if (pct <= 0 && hasResetTime) {
+        stateCls = 'exhausted';
+        stateLabel = 'Exhausted';
+        fillCls = 'low';
+      } else if (pct <= 20) {
+        stateCls = 'low';
+        stateLabel = 'Low';
+        fillCls = 'medium';
+      }
+
+      const fullTitle = `${modelLabel} · ${nameClean}: ${pct}% (${stateLabel}, ${hasResetTime ? 'Reset: ' + resetLabel : 'No reset timer - locked or unentitled'})`;
+      const resetText = hasResetTime ? `Reset: ${escapeHtml(resetLabel)}` : 'No reset timer (locked)';
+
+      return `
+        <div class="quota-bucket-card ${stateCls}" title="${escapeHtml(fullTitle)}">
+          <div class="quota-bucket-header">
+            <div class="quota-bucket-model-badge" title="${escapeHtml(modelLabel)}">${escapeHtml(modelLabel)}</div>
+            <span class="quota-state-pill ${stateCls}">${stateLabel}</span>
+          </div>
+          <div class="quota-bucket-top">
+            <span class="quota-bucket-name">${escapeHtml(nameClean)}</span>
+            <span class="quota-bucket-val tabular mono">${pct}%</span>
+          </div>
+          <div class="quota-bucket-bar">
+            <div class="quota-bucket-fill ${fillCls}" style="width: ${pct === 0 ? 4 : pct}%;"></div>
+          </div>
+          <div class="quota-bucket-reset tabular mono">${resetText}</div>
+        </div>
+      `;
+    };
+
     // Overview snapshot bars
     if (barsGrid) {
       const groups = quotaData.groups || [];
@@ -1442,29 +1490,7 @@ ${fileLines}
           const buckets = g.buckets || [];
           if (buckets.length === 0) continue;
 
-          let cardsHtml = '';
-          for (const b of buckets) {
-            const pct = b.remainingPercent ?? Math.round((b.remainingFraction || 0) * 100);
-            const fillCls = pct > 50 ? 'high' : (pct > 20 ? 'medium' : 'low');
-            const resetLabel = formatRelativeTime(b.resetTime);
-            const nameClean = b.name.replace(/ Limit Remaining/i, '').replace(/ Remaining/i, '');
-            const modelLabel = b.groupName || g.name || 'Model';
-            const fullTitle = `${modelLabel} · ${nameClean}: ${pct}% remaining (Reset: ${resetLabel})`;
-
-            cardsHtml += `
-              <div class="quota-bucket-card" title="${escapeHtml(fullTitle)}">
-                <div class="quota-bucket-model-badge" title="${escapeHtml(modelLabel)}">${escapeHtml(modelLabel)}</div>
-                <div class="quota-bucket-top">
-                  <span class="quota-bucket-name">${escapeHtml(nameClean)}</span>
-                  <span class="quota-bucket-val tabular mono">${pct}%</span>
-                </div>
-                <div class="quota-bucket-bar">
-                  <div class="quota-bucket-fill ${fillCls}" style="width: ${pct}%;"></div>
-                </div>
-                <div class="quota-bucket-reset tabular mono">Reset: ${escapeHtml(resetLabel)}</div>
-              </div>
-            `;
-          }
+          const cardsHtml = buckets.map(b => renderQuotaBucketCard(b, g.name)).join('');
 
           groupsHtml += `
             <div class="quota-group-section">
@@ -1498,28 +1524,7 @@ ${fileLines}
             <div class="quota-bars-grid">
         `;
 
-        for (const b of g.buckets || []) {
-          const pct = b.remainingPercent ?? Math.round((b.remainingFraction || 0) * 100);
-          const fillCls = pct > 50 ? 'high' : (pct > 20 ? 'medium' : 'low');
-          const resetLabel = formatRelativeTime(b.resetTime);
-          const nameClean = b.name.replace(/ Limit Remaining/i, '').replace(/ Remaining/i, '');
-          const modelLabel = b.groupName || g.name || 'Model';
-          const fullTitle = `${modelLabel} · ${nameClean}: ${pct}% remaining (Reset: ${resetLabel})`;
-
-          detailsHtml += `
-            <div class="quota-bucket-card" title="${escapeHtml(fullTitle)}">
-              <div class="quota-bucket-model-badge" title="${escapeHtml(modelLabel)}">${escapeHtml(modelLabel)}</div>
-              <div class="quota-bucket-top">
-                <span class="quota-bucket-name">${escapeHtml(nameClean)}</span>
-                <span class="quota-bucket-val tabular mono">${pct}%</span>
-              </div>
-              <div class="quota-bucket-bar">
-                <div class="quota-bucket-fill ${fillCls}" style="width: ${pct}%;"></div>
-              </div>
-              <div class="quota-bucket-reset tabular mono">Reset: ${escapeHtml(resetLabel)}</div>
-            </div>
-          `;
-        }
+        detailsHtml += (g.buckets || []).map(b => renderQuotaBucketCard(b, g.name)).join('');
 
         detailsHtml += `
             </div>
