@@ -359,7 +359,7 @@ runTest('parseTranscript aggregates token metrics, steps, latencies, and touched
   assert.equal(report.cacheSavings, '$0.0000');
   assert.equal(report.latestContextTokens, 500);
   assert.equal(report.contextLoadPercent, '0.1%');
-  assert.equal(report.activeModel, 'Gemini');
+  assert.equal(report.activeModel, 'Unknown');
   assert.equal(report.toolSuccessRate, '50.0%');
   assert.equal(report.avgStepDuration, '2.5s');
   assert.equal(report.errorCount, 1);
@@ -453,6 +453,24 @@ runTest('parseTranscript detects model settings changes, compactions, and subage
   assert.deepEqual(report.mcpServers, { engram: 1 });
   assert.ok(report.activeSkills.includes('engram'));
   assert.ok(report.activeSkills.includes('graphify'));
+
+  // Empty "from" value in Model Selection change
+  const emptyFromLog = JSON.stringify({
+    step_index: 0,
+    source: 'USER_EXPLICIT',
+    type: 'USER_INPUT',
+    content: 'The user changed setting `Model Selection` from  to Dynamic Test Model (Medium). No need to comment.',
+  });
+  assert.equal(parseTranscript(emptyFromLog, { conversationId: 'c2' }).activeModel, 'Dynamic Test Model (Medium)');
+
+  // Structured step.model field
+  const structuredLog = JSON.stringify({
+    step_index: 0,
+    source: 'MODEL',
+    type: 'PLANNER_RESPONSE',
+    model: 'Structured Test Model',
+  });
+  assert.equal(parseTranscript(structuredLog, { conversationId: 'c3' }).activeModel, 'Structured Test Model');
   assert.equal(report.artifactsCount, 1);
   assert.equal(report.latestContextTokens, 5000);
   assert.equal(report.contextLoadPercent, '0.5%');

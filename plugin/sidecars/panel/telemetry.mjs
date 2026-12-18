@@ -685,7 +685,7 @@ export function parseTranscript(rawTranscript = '', meta = {}) {
   let latestContextTokens = 0;
   let peakContextTokens = 0;
   let compactionsCount = 0;
-  let activeModel = 'Gemini';
+  let activeModel = 'Unknown';
   let subagentCalls = 0;
   let mcpCalls = 0;
   let artifactsCount = 0;
@@ -700,9 +700,14 @@ export function parseTranscript(rawTranscript = '', meta = {}) {
   for (let i = 0; i < rawSteps.length; i++) {
     const step = rawSteps[i];
 
+    const stepModel = step.model || step.modelName || step.model_name || step.metadata?.model;
+    if (typeof stepModel === 'string' && stepModel.trim()) {
+      activeModel = stepModel.trim();
+    }
+
     if (typeof step.content === 'string') {
       if (step.content.includes('Model Selection` from')) {
-        const modelMatch = step.content.match(/Model Selection\` from ((?:(?! to ).)+) to (.+?)\.\s*(?:No need|$|\n|<)/);
+        const modelMatch = step.content.match(/Model Selection\` from (.*?) to (.+?)\.\s*(?:No need|$|\n|<)/);
         if (modelMatch && modelMatch[2]) {
           activeModel = modelMatch[2].trim();
         }

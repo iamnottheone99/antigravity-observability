@@ -951,8 +951,9 @@ ${fileLines}
       // Header Model Badge
       const modelBadge = byId('model-badge');
       if (modelBadge) {
-        modelBadge.textContent = data.activeModel || 'Gemini';
-        modelBadge.title = `Active Model: ${data.activeModel || 'Gemini'}`;
+        const resolvedModel = (data.activeModel && data.activeModel !== 'Unknown') ? data.activeModel : 'Auto-detect';
+        modelBadge.textContent = resolvedModel;
+        modelBadge.title = `Active Model: ${resolvedModel}`;
       }
 
       // 1. Agent Health & Scorecard (Overview)
@@ -1477,74 +1478,60 @@ ${fileLines}
       `;
     };
 
-    // Overview snapshot bars
+    const allModels = quotaData.models || [];
+    const flatBuckets = (quotaData.groups || []).flatMap(g =>
+      (g.buckets || []).map(b => ({ ...b, groupName: b.groupName || g.name || '' }))
+    );
+
+    const getQuotaVisualState = (pct, hasResetTime) => {
+      if (pct <= 0 && !hasResetTime) {
+        return { stateCls: 'unavailable', stateLabel: 'Unavailable', fillCls: 'unavailable' };
+      }
+      if (pct <= 0 && hasResetTime) {
+        return { stateCls: 'exhausted', stateLabel: 'Exhausted', fillCls: 'low' };
+      }
+      if (pct <= 20) {
+        return { stateCls: 'low', stateLabel: 'Low', fillCls: 'medium' };
+      }
+      return { stateCls: 'healthy', stateLabel: 'Healthy', fillCls: 'high' };
+    };
+
+    // Overview snapshot bars: flat list of available models (no family grouping headers)
     if (barsGrid) {
-      const groups = quotaData.groups || [];
-      const hasAnyBuckets = groups.some(g => Array.isArray(g.buckets) && g.buckets.length > 0);
+      if (allModels.length > 0) {
+        const modelCards = allModels.map(m => renderQuotaBucketCard({
+          name: m.modelId && m.modelId !== 'unknown' ? m.modelId : 'Quota',
+          groupName: m.label || m.modelId || 'Model',
+          remainingFraction: m.remainingFraction,
+          remainingPercent: m.remainingPercent,
+          resetTime: m.resetTime,
+        }, m.label || 'Model')).join('');
 
-      if (!hasAnyBuckets) {
-        barsGrid.innerHTML = '<div class="quota-empty-state">No active quota buckets reported.</div>';
+        barsGrid.innerHTML = `<div class="quota-cards-row">${modelCards}</div>`;
+      } else if (flatBuckets.length > 0) {
+        const bucketCards = flatBuckets.map(b => renderQuotaBucketCard(b, b.groupName || 'Limit')).join('');
+        barsGrid.innerHTML = `<div class="quota-cards-row">${bucketCards}</div>`;
       } else {
-        let groupsHtml = '';
-        for (const g of groups) {
-          const buckets = g.buckets || [];
-          if (buckets.length === 0) continue;
-
-          const cardsHtml = buckets.map(b => renderQuotaBucketCard(b, g.name)).join('');
-
-          groupsHtml += `
-            <div class="quota-group-section">
-              <div class="quota-group-header-compact">
-                <span class="quota-group-title-compact">${escapeHtml(g.name)}</span>
-                ${g.description ? `<span class="quota-group-desc-compact" title="${escapeHtml(g.description)}">${escapeHtml(g.description)}</span>` : ''}
-              </div>
-              <div class="quota-cards-row">
-                ${cardsHtml}
-              </div>
-            </div>
-          `;
-        }
-        barsGrid.innerHTML = groupsHtml;
+        barsGrid.innerHTML = '<div class="quota-empty-state">No available models or quota buckets reported.</div>';
       }
     }
 
-    // System Details Pane
+    // System Details Pane: Available Models table + flat Rate Limit Windows
     if (detailsContainer) {
       let detailsHtml = '';
 
-      // Group cards
-      const groups = quotaData.groups || [];
-      for (const g of groups) {
+      if (allModels.length > 0) {
         detailsHtml += `
           <div class="quota-group-card">
             <div class="quota-group-header">
-              <span class="quota-group-title">${escapeHtml(g.name)}</span>
-              ${g.description ? `<span class="quota-group-desc">${escapeHtml(g.description)}</span>` : ''}
-            </div>
-            <div class="quota-bars-grid">
-        `;
-
-        detailsHtml += (g.buckets || []).map(b => renderQuotaBucketCard(b, g.name)).join('');
-
-        detailsHtml += `
-            </div>
-          </div>
-        `;
-      }
-
-      // Models Table
-      const models = quotaData.models || [];
-      if (models.length > 0) {
-        detailsHtml += `
-          <div class="quota-group-card" style="margin-top: 10px;">
-            <div class="quota-group-header">
-              <span class="quota-group-title">Active Model Quotas</span>
-              <span class="quota-group-desc">${models.length} client models</span>
+              <span class="quota-group-title">Available Models</span>
+              <span class="quota-group-desc">${allModels.length} model${allModels.length === 1 ? '' : 's'}</span>
             </div>
             <table class="quota-models-table">
               <thead>
                 <tr>
                   <th>Model</th>
+                  <th>Status</th>
                   <th>Quota Remaining</th>
                   <th>Reset Time</th>
                 </tr>
@@ -1552,25 +1539,29 @@ ${fileLines}
               <tbody>
         `;
 
-        for (const m of models) {
+        for (const m of allModels) {
           const pct = m.remainingPercent ?? Math.round((m.remainingFraction || 0) * 100);
-          const fillCls = pct > 50 ? 'high' : (pct > 20 ? 'medium' : 'low');
-          const resetLabel = formatRelativeTime(m.resetTime);
+          const hasResetTime = Boolean(m.resetTime);
+          const { stateCls, stateLabel, fillCls } = getQuotaVisualState(pct, hasResetTime);
+          const resetLabel = hasResetTime ? formatRelativeTime(m.resetTime) : 'No reset timer';
           detailsHtml += `
             <tr>
               <td>
-                <div style="font-weight: 600;">${escapeHtml(m.label)}</div>
-                <div style="font-size: 9px; color: var(--muted-foreground);">${escapeHtml(m.modelId)}</div>
+                <div style="font-weight: 600;">${escapeHtml(m.label || 'Model')}</div>
+                <div style="font-size: 11px; color: var(--muted-foreground);">${escapeHtml(m.modelId || '')}</div>
+              </td>
+              <td>
+                <span class="quota-state-pill ${stateCls}">${stateLabel}</span>
               </td>
               <td>
                 <div style="display: flex; align-items: center; gap: 8px;">
-                  <span class="tabular mono" style="font-weight: 700; width: 36px;">${pct}%</span>
-                  <div class="quota-bucket-bar" style="width: 70px;">
-                    <div class="quota-bucket-fill ${fillCls}" style="width: ${pct}%;"></div>
+                  <span class="tabular mono" style="font-weight: 700; width: 38px;">${pct}%</span>
+                  <div class="quota-bucket-bar" style="width: 72px;">
+                    <div class="quota-bucket-fill ${fillCls}" style="width: ${pct === 0 ? 4 : pct}%;"></div>
                   </div>
                 </div>
               </td>
-              <td class="tabular mono" style="color: var(--muted-foreground); font-size: 9.5px;">
+              <td class="tabular mono" style="color: var(--muted-foreground); font-size: 11px;">
                 ${escapeHtml(resetLabel)}
               </td>
             </tr>
@@ -1580,6 +1571,20 @@ ${fileLines}
         detailsHtml += `
               </tbody>
             </table>
+          </div>
+        `;
+      }
+
+      if (flatBuckets.length > 0) {
+        detailsHtml += `
+          <div class="quota-group-card" style="margin-top: 10px;">
+            <div class="quota-group-header">
+              <span class="quota-group-title">Rate Limit Windows</span>
+              <span class="quota-group-desc">${flatBuckets.length} active limit${flatBuckets.length === 1 ? '' : 's'}</span>
+            </div>
+            <div class="quota-bars-grid">
+              ${flatBuckets.map(b => renderQuotaBucketCard(b, b.groupName || 'Limit')).join('')}
+            </div>
           </div>
         `;
       }

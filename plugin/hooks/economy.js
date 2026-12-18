@@ -131,7 +131,7 @@ function normalizeModelName(name) {
 function matchesActiveModel(candidate, activeModel) {
   const normActive = normalizeModelName(activeModel);
   const normCand = normalizeModelName(candidate);
-  if (!normActive || !normCand || normActive === 'gemini') return false;
+  if (!normActive || !normCand || normActive === 'unknown' || normActive === 'auto' || normActive === 'auto detect' || normActive === 'detecting') return false;
 
   if (normCand.includes(normActive) || normActive.includes(normCand)) {
     return true;

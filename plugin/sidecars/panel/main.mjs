@@ -455,8 +455,9 @@ app.api('/api/telemetry', (params) => {
   }
 
   // Sync active model for economy quota matching
-  if (parsed.activeModel && parsed.activeModel !== lastActiveModel) {
-    lastActiveModel = parsed.activeModel;
+  const detectedModel = (parsed.activeModel && parsed.activeModel !== 'Unknown') ? parsed.activeModel : '';
+  if (detectedModel && detectedModel !== lastActiveModel) {
+    lastActiveModel = detectedModel;
     if (cachedQuota) {
       try {
         updateEconomyState(cachedQuota, { activeModel: lastActiveModel });
